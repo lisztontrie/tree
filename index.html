@@ -1,0 +1,1578 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>商品分类树可视化</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
+  
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            primary: '#4F46E5',
+            secondary: '#6B7280',
+            success: '#10B981',
+            info: '#3B82F6',
+            warning: '#F59E0B',
+            danger: '#EF4444',
+            light: '#F3F4F6',
+            dark: '#1F2937',
+          },
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+          },
+          boxShadow: {
+            'tree': '0 2px 10px rgba(0, 0, 0, 0.05)',
+            'tree-hover': '0 4px 20px rgba(0, 0, 0, 0.1)',
+          }
+        }
+      }
+    }
+  </script>
+  
+  <style type="text/tailwindcss">
+    @layer utilities {
+      .category-level-2 { @apply pl-4 border-l-2 border-primary; }
+      .category-level-3 { @apply pl-8 border-l-2 border-secondary; }
+      .category-level-4 { @apply pl-12 border-l-2 border-gray-300; }
+      .category-toggle { @apply cursor-pointer transition-transform duration-200; }
+      .category-toggle.open { @apply transform rotate-90; }
+      .category-item { @apply py-1.5 px-2 rounded-md transition-all duration-200 hover:bg-blue-50 hover:shadow-sm relative cursor-pointer; }
+      .category-children { @apply pl-0; }
+      .category-item.active { @apply bg-blue-100 font-medium; }
+      .category-count { @apply ml-2 px-2 py-0.5 text-xs rounded-full bg-gray-100 text-gray-600; }
+      .category-path { @apply text-base text-gray-500 italic; }
+      .search-highlight { @apply bg-yellow-100 font-semibold text-amber-800 px-1 rounded; }
+    }
+    
+    /* 添加脉冲动画 */
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.4); }
+      70% { box-shadow: 0 0 0 10px rgba(79, 70, 229, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(79, 70, 229, 0); }
+    }
+  </style>
+<base target="_blank">
+</head>
+<body class="bg-gray-50 min-h-screen">
+  <div class="container mx-auto px-4 py-8">
+    <header class="mb-8">
+      <h1 class="text-3xl font-bold text-gray-800 mb-2">商品分类树可视化</h1>
+      <p class="text-gray-600">交互式分类浏览与管理工具</p>
+    </header>
+
+    <!-- 主要内容区 -->
+    <div class="flex flex-col gap-6">
+      <!-- 右侧分类树区域（现在全宽度） -->
+      <div class="lg:w-full bg-white rounded-lg shadow-md p-4">
+        <div class="mb-4">
+          <div class="flex justify-between items-center mb-2">
+            <div class="flex items-center">
+              <h2 class="text-xl font-semibold flex items-center mr-4">
+                <i class="fa fa-sitemap mr-2 text-primary"></i>分类树
+              </h2>
+              <div class="flex gap-2">
+                <button id="expand-all" class="px-3 py-1 text-sm rounded bg-gray-200 text-gray-700 hover:bg-gray-300 flex items-center">
+                  <i class="fa fa-plus-square-o mr-1"></i>全部展开
+                </button>
+                <button id="collapse-all" class="px-3 py-1 text-sm rounded bg-gray-200 text-gray-700 hover:bg-gray-300 flex items-center">
+                  <i class="fa fa-minus-square-o mr-1"></i>全部折叠
+                </button>
+                <button id="clear-search" class="px-3 py-1 text-sm rounded bg-gray-200 text-gray-700 hover:bg-gray-300 flex items-center">
+                  <i class="fa fa-times mr-1"></i>清空
+                </button>
+              </div>
+            </div>
+          </div>
+          
+          <!-- 搜索框（已移动到面包屑导航上方） -->
+          <div class="mb-4">
+            <label for="search-input" class="block text-sm font-medium text-gray-700 mb-1">搜索分类</label>
+            <div class="relative">
+              <input 
+                type="text" 
+                id="search-input" 
+                placeholder="输入分类名称或ID..." 
+                class="w-full px-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+              >
+              <button id="search-button" class="absolute right-2 top-2 text-gray-400 hover:text-primary">
+                <i class="fa fa-search"></i>
+              </button>
+            </div>
+          </div>
+          
+          <!-- 面包屑导航 -->
+          <div id="category-path" class="category-path hidden pl-1"></div>
+        </div>
+        
+        <!-- 分类树容器 -->
+        <div class="overflow-auto max-h-[calc(100vh-350px)] pr-2">
+          <div id="category-tree" class="py-2">
+            <div class="flex justify-center items-center h-32 text-gray-500">
+              <i class="fa fa-spinner fa-spin mr-2"></i>加载中...
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    
+    <!-- 底部 -->
+    <footer class="mt-8 text-center text-gray-500 text-sm">
+      <p>© 2025 商品分类树可视化工具</p>
+    </footer>
+  </div>
+
+  <script>
+    // ==================== 数据配置区（可修改） ====================
+    const categoryData = [
+
+      { id: 974, name: "家纺", level: 2, parentId: null },
+      { id: 975, name: "床上用品", level: 3, parentId: 974 },
+      { id: 976, name: "床上套件", level: 4, parentId: 975 },
+      { id: 977, name: "被芯", level: 4, parentId: 975 },
+      { id: 978, name: "床单床笠", level: 4, parentId: 975 },
+      { id: 979, name: "枕头", level: 4, parentId: 975 },
+      { id: 980, name: "被套", level: 4, parentId: 975 },
+      { id: 981, name: "枕套枕巾", level: 4, parentId: 975 },
+      { id: 982, name: "凉席", level: 4, parentId: 975 },
+      { id: 983, name: "儿童床品", level: 4, parentId: 975 },
+      { id: 984, name: "隔脏睡袋", level: 4, parentId: 975 },
+      { id: 985, name: "蚊帐", level: 4, parentId: 975 },
+      { id: 986, name: "毛毯", level: 4, parentId: 975 },
+      { id: 987, name: "床褥", level: 4, parentId: 975 },
+      { id: 1418, name: "生活用品", level: 2, parentId: null },
+      { id: 1419, name: "日化类", level: 3, parentId: 1418 },
+      { id: 1456, name: "洗手液", level: 4, parentId: 1419 },
+      { id: 1483, name: "清洗剂", level: 4, parentId: 1419 },
+      { id: 1481, name: "漂洗剂", level: 4, parentId: 1419 },
+      { id: 1480, name: "除毒喷雾", level: 4, parentId: 1419 },
+      { id: 1471, name: "洁厕灵", level: 4, parentId: 1419 },
+      { id: 1470, name: "牙刷", level: 4, parentId: 1419 },
+      { id: 1469, name: "暖宝宝", level: 4, parentId: 1419 },
+      { id: 1468, name: "纸巾", level: 4, parentId: 1419 },
+      { id: 1461, name: "爆炸盐", level: 4, parentId: 1419 },
+      { id: 1457, name: "清凉膏", level: 4, parentId: 1419 },
+      { id: 1420, name: "洗衣液", level: 4, parentId: 1419 },
+      { id: 1455, name: "洗护套装", level: 4, parentId: 1419 },
+      { id: 1454, name: "洗洁精", level: 4, parentId: 1419 },
+      { id: 1453, name: "留香珠", level: 4, parentId: 1419 },
+      { id: 1452, name: "电蚊香液", level: 4, parentId: 1419 },
+      { id: 1451, name: "驱蚊喷雾", level: 4, parentId: 1419 },
+      { id: 1448, name: "防蚊贴", level: 4, parentId: 1419 },
+      { id: 1422, name: "沐浴露", level: 4, parentId: 1419 },
+      { id: 1421, name: "洗发水", level: 4, parentId: 1419 },
+      { id: 1423, name: "家居好物", level: 3, parentId: 1418 },
+      { id: 1424, name: "雨伞", level: 4, parentId: 1423 },
+      { id: 1425, name: "纸巾", level: 4, parentId: 1423 },
+      { id: 1473, name: "热水袋", level: 4, parentId: 1423 },
+      { id: 1474, name: "一次性用品", level: 4, parentId: 1423 },
+      { id: 1435, name: "儿童玩具", level: 3, parentId: 1418 },
+      { id: 1436, name: "水枪", level: 4, parentId: 1435 },
+      { id: 1488, name: "日用品", level: 3, parentId: 1418 },
+      { id: 1489, name: "日用品", level: 4, parentId: 1488 },
+      { id: 1190, name: "擦手巾", level: 4, parentId: 1189 },
+      { id: 1191, name: "方巾", level: 4, parentId: 1189 },
+      { id: 1192, name: "方面浴巾组合", level: 4, parentId: 1189 },
+      { id: 1193, name: "面巾", level: 4, parentId: 1189 },
+      { id: 1194, name: "手帕", level: 4, parentId: 1189 },
+      { id: 1195, name: "束发带", level: 4, parentId: 1189 },
+      { id: 1196, name: "浴巾", level: 4, parentId: 1189 },
+      { id: 1197, name: "浴袍", level: 4, parentId: 1189 },
+      { id: 1198, name: "运动巾", level: 4, parentId: 1189 },
+      { id: 1199, name: "干发帽", level: 4, parentId: 1189 },
+      { id: 1312, name: "牙刷", level: 4, parentId: 1189 },
+      { id: 1313, name: "牙膏", level: 4, parentId: 1189 },
+      { id: 1185, name: "常规卫生巾", level: 4, parentId: 1184 },
+      { id: 1186, name: "经期裤", level: 4, parentId: 1184 },
+      { id: 1187, name: "棉条", level: 4, parentId: 1184 },
+      { id: 1188, name: "干发帽", level: 4, parentId: 1184 },
+
+
+      { id: 1406, name: "防晒类", level: 2, parentId: null },
+      { id: 1407, name: "防晒霜", level: 3, parentId: 1406 },
+      { id: 1409, name: "防晒霜", level: 4, parentId: 1407 },
+      { id: 1410, name: "防晒喷雾", level: 4, parentId: 1407 },
+      { id: 1408, name: "防晒工具", level: 3, parentId: 1406 },
+      { id: 1411, name: "防晒帽", level: 4, parentId: 1408 },
+      { id: 1412, name: "防晒面罩", level: 4, parentId: 1408 },
+      { id: 1413, name: "防晒冰袖", level: 4, parentId: 1408 },
+      { id: 1414, name: "防晒口罩", level: 4, parentId: 1408 },
+      { id: 1415, name: "防晒服", level: 4, parentId: 1408 },
+      { id: 1416, name: "太阳伞", level: 4, parentId: 1408 },
+      { id: 1353, name: "母婴", level: 2, parentId: null },
+      { id: 1354, name: "奶粉", level: 3, parentId: 1353 },
+      { id: 1362, name: "牛奶粉", level: 4, parentId: 1354 },
+      { id: 1363, name: "羊奶粉", level: 4, parentId: 1354 },
+      { id: 1364, name: "牦牛奶粉", level: 4, parentId: 1354 },
+      { id: 1355, name: "尿不湿", level: 3, parentId: 1353 },
+      { id: 1365, name: "纸尿裤", level: 4, parentId: 1355 },
+      { id: 1366, name: "拉拉裤", level: 4, parentId: 1355 },
+      { id: 1356, name: "洗护", level: 3, parentId: 1353 },
+      { id: 1367, name: "面霜", level: 4, parentId: 1356 },
+      { id: 1368, name: "洗发水", level: 4, parentId: 1356 },
+      { id: 1369, name: "护臀膏", level: 4, parentId: 1356 },
+      { id: 1370, name: "沐浴露", level: 4, parentId: 1356 },
+      { id: 1357, name: "喂养", level: 3, parentId: 1353 },
+      { id: 1371, name: "辅食餐具", level: 4, parentId: 1357 },
+      { id: 1478, name: "奶瓶", level: 4, parentId: 1357 },
+      { id: 1358, name: "营养品", level: 3, parentId: 1353 },
+      { id: 1372, name: "维生素", level: 4, parentId: 1358 },
+      { id: 1359, name: "出行", level: 3, parentId: 1353 },
+      { id: 1373, name: "安全座椅", level: 4, parentId: 1359 },
+      { id: 1374, name: "推车", level: 4, parentId: 1359 },
+      { id: 1360, name: "其他", level: 3, parentId: 1353 },
+      { id: 1479, name: "婴儿床", level: 4, parentId: 1360 },
+      { id: 1332, name: "厨房用品", level: 2, parentId: null },
+      { id: 1333, name: "餐具", level: 3, parentId: 1332 },
+      { id: 1342, name: "餐具套装", level: 4, parentId: 1333 },
+      { id: 1343, name: "筷子", level: 4, parentId: 1333 },
+      { id: 1344, name: "碗", level: 4, parentId: 1333 },
+      { id: 1345, name: "杯子", level: 4, parentId: 1333 },
+      { id: 1396, name: "锅铲", level: 4, parentId: 1333 },
+      { id: 1397, name: "汤勺", level: 4, parentId: 1333 },
+      { id: 1400, name: "漏勺", level: 4, parentId: 1333 },
+      { id: 1403, name: "置物架", level: 4, parentId: 1333 },
+      { id: 1475, name: "菜板", level: 4, parentId: 1333 },
+      { id: 1482, name: "洗碗机", level: 4, parentId: 1333 },
+      { id: 1334, name: "锅具", level: 3, parentId: 1332 },
+      { id: 1337, name: "汤锅", level: 4, parentId: 1334 },
+      { id: 1338, name: "炒锅", level: 4, parentId: 1334 },
+      { id: 1339, name: "煎锅", level: 4, parentId: 1334 },
+      { id: 1391, name: "不粘锅", level: 4, parentId: 1334 },
+      { id: 1404, name: "蒸锅", level: 4, parentId: 1334 },
+      { id: 1405, name: "陶瓷煲", level: 4, parentId: 1334 },
+      { id: 1335, name: "刀具", level: 3, parentId: 1332 },
+      { id: 1340, name: "刀具套装", level: 4, parentId: 1335 },
+      { id: 1341, name: "砍刀", level: 4, parentId: 1335 },
+      { id: 1389, name: "水果刀", level: 4, parentId: 1335 },
+      { id: 1390, name: "切片刀", level: 4, parentId: 1335 },
+      { id: 1402, name: "菜板", level: 4, parentId: 1335 },
+      { id: 1392, name: "水杯 / 水壶", level: 3, parentId: 1332 },
+      { id: 1393, name: "热水壶", level: 4, parentId: 1392 },
+      { id: 1394, name: "焖烧杯", level: 4, parentId: 1392 },
+      { id: 1395, name: "保温杯", level: 4, parentId: 1392 },
+      { id: 1398, name: "容器类", level: 3, parentId: 1332 },
+      { id: 1399, name: "油壶", level: 4, parentId: 1398 },
+      { id: 1401, name: "盆子", level: 4, parentId: 1398 },
+      { id: 1292, name: "家电", level: 2, parentId: null },
+      { id: 1293, name: "个护电器", level: 3, parentId: 1292 },
+      { id: 1294, name: "电吹风", level: 4, parentId: 1293 },
+      { id: 1298, name: "直 / 卷发器", level: 4, parentId: 1293 },
+      { id: 1417, name: "电动牙刷", level: 4, parentId: 1293 },
+      { id: 1441, name: "剃须刀", level: 4, parentId: 1293 },
+      { id: 1295, name: "生活电器", level: 3, parentId: 1292 },
+      { id: 1296, name: "吸尘器", level: 4, parentId: 1295 },
+      { id: 1297, name: "空气净化器", level: 4, parentId: 1295 },
+      { id: 1322, name: "厨房小家电", level: 3, parentId: 1292 },
+      { id: 1323, name: "电饭煲", level: 4, parentId: 1322 },
+      { id: 1324, name: "电煮壶", level: 4, parentId: 1322 },
+      { id: 1325, name: "咖啡机", level: 4, parentId: 1322 },
+      { id: 1472, name: "电炖杯", level: 4, parentId: 1322 },
+      { id: 1299, name: "除螨仪", level: 4, parentId: 1295 },
+      { id: 1375, name: "洗衣机", level: 4, parentId: 1295 },
+      { id: 1376, name: "冰箱", level: 4, parentId: 1295 },
+      { id: 1377, name: "烘干机", level: 4, parentId: 1295 },
+      { id: 1378, name: "洗烘一体机", level: 4, parentId: 1295 },
+      { id: 1379, name: "洗碗机", level: 4, parentId: 1295 },
+      { id: 1380, name: "油烟机", level: 4, parentId: 1295 },
+      { id: 1381, name: "蒸 / 烤 / 微", level: 4, parentId: 1295 },
+      { id: 1382, name: "咖啡机", level: 4, parentId: 1295 },
+      { id: 1383, name: "灶具", level: 4, parentId: 1295 },
+      { id: 1426, name: "电蚊拍", level: 4, parentId: 1295 },
+      { id: 1427, name: "挂烫机", level: 4, parentId: 1295 },
+      { id: 1429, name: "风扇", level: 4, parentId: 1295 },
+      { id: 1221, name: "3C 数码", level: 2, parentId: null },
+      { id: 1222, name: "手机通讯", level: 3, parentId: 1221 },
+      { id: 1223, name: "手机", level: 4, parentId: 1222 },
+      { id: 1224, name: "手机配件", level: 3, parentId: 1221 },
+      { id: 1232, name: "数据线", level: 4, parentId: 1224 },
+      { id: 1233, name: "移动电源", level: 4, parentId: 1224 },
+      { id: 1234, name: "充电器", level: 4, parentId: 1224 },
+      { id: 1235, name: "转接头 / 转化器", level: 4, parentId: 1224 },
+      { id: 1236, name: "手机贴膜", level: 4, parentId: 1224 },
+      { id: 1237, name: "手机保护套", level: 4, parentId: 1224 },
+      { id: 1238, name: "手机配饰", level: 4, parentId: 1224 },
+      { id: 1239, name: "手机饰品", level: 4, parentId: 1224 },
+      { id: 1225, name: "影音娱乐", level: 3, parentId: 1221 },
+      { id: 1240, name: "耳机", level: 4, parentId: 1225 },
+      { id: 1241, name: "麦克风", level: 4, parentId: 1225 },
+      { id: 1242, name: "音箱", level: 4, parentId: 1225 },
+      { id: 1265, name: "电视机", level: 4, parentId: 1225 },
+      { id: 1266, name: "电脑 / 笔记本 / 平板", level: 4, parentId: 1225 },
+      { id: 1226, name: "电脑配件", level: 3, parentId: 1221 },
+      { id: 1243, name: "U 盘", level: 4, parentId: 1226 },
+      { id: 1244, name: "转接线材", level: 4, parentId: 1226 },
+      { id: 1245, name: "移动硬盘", level: 4, parentId: 1226 },
+      { id: 1246, name: "平板电脑保护套", level: 4, parentId: 1226 },
+      { id: 1247, name: "鼠标", level: 4, parentId: 1226 },
+      { id: 1248, name: "电脑摄像头", level: 4, parentId: 1226 },
+      { id: 1267, name: "数码配件", level: 4, parentId: 1226 },
+      { id: 1227, name: "摄影摄像", level: 3, parentId: 1221 },
+      { id: 1249, name: "USB/HUB 转换器", level: 4, parentId: 1227 },
+      { id: 1250, name: "USB 风扇", level: 4, parentId: 1227 },
+      { id: 1251, name: "微单 / 单店", level: 4, parentId: 1227 },
+      { id: 1228, name: "网络设备", level: 3, parentId: 1221 },
+      { id: 1252, name: "路由器", level: 4, parentId: 1228 },
+      { id: 1253, name: "网络配件", level: 4, parentId: 1228 },
+      { id: 1229, name: "智能设备", level: 3, parentId: 1221 },
+      { id: 1254, name: "安防监控", level: 4, parentId: 1229 },
+      { id: 1255, name: "智能设备配件", level: 4, parentId: 1229 },
+      { id: 1256, name: "智能插座", level: 4, parentId: 1229 },
+      { id: 1260, name: "智能手表", level: 4, parentId: 1229 },
+      { id: 1261, name: "手表配件", level: 4, parentId: 1229 },
+      { id: 1264, name: "电子称", level: 4, parentId: 1229 },
+      { id: 1439, name: "无人机", level: 4, parentId: 1229 },
+      { id: 1230, name: "摄影配件", level: 3, parentId: 1221 },
+      { id: 1257, name: "读卡器", level: 4, parentId: 1230 },
+      { id: 1258, name: "镜头", level: 4, parentId: 1230 },
+      { id: 1231, name: "办公设备", level: 3, parentId: 1221 },
+      { id: 1259, name: "点钞 / 验钞机", level: 4, parentId: 1231 },
+      { id: 1062, name: "家居", level: 2, parentId: null },
+      { id: 1128, name: "湿巾", level: 3, parentId: 1062 },
+      { id: 1450, name: "基础湿巾", level: 4, parentId: 1128 },
+      { id: 1451, name: "清洁湿巾", level: 4, parentId: 1128 },
+      { id: 1452, name: "卫生湿巾", level: 4, parentId: 1128 },
+      { id: 1453, name: "卸妆湿巾", level: 4, parentId: 1128 },
+      { id: 1437, name: "儿童学习桌", level: 3, parentId: 1062 },
+      { id: 1454, name: "儿童学习桌", level: 4, parentId: 1437 },
+      { id: 1282, name: "杯壶用具", level: 3, parentId: 1062 },
+      { id: 1455, name: "玻璃杯", level: 4, parentId: 1282 },
+      { id: 1456, name: "杯壶套装", level: 4, parentId: 1282 },
+      { id: 1457, name: "冷水壶", level: 4, parentId: 1282 },
+      { id: 1458, name: "陶瓷/马克杯", level: 4, parentId: 1282 },
+      { id: 1459, name: "保温杯", level: 4, parentId: 1282 },
+      { id: 1460, name: "塑料杯", level: 4, parentId: 1282 },
+      { id: 1461, name: "养生壶", level: 4, parentId: 1282 },
+      { id: 1200, name: "厨房用品", level: 3, parentId: 1062 },
+      { id: 1201, name: "擦巾", level: 4, parentId: 1200 },
+      { id: 1202, name: "汤料袋", level: 4, parentId: 1200 },
+      { id: 1203, name: "蒸巾", level: 4, parentId: 1200 },
+      { id: 1311, name: "沥水篮", level: 4, parentId: 1200 },
+      { id: 1189, name: "卫浴用品", level: 3, parentId: 1062 },
+      { id: 1184, name: "卫生巾", level: 3, parentId: 1062 },
+      { id: 1171, name: "成人外出服", level: 3, parentId: 1062 },
+      { id: 1173, name: "POLO 衫", level: 4, parentId: 1171 },
+      { id: 1174, name: "T 恤", level: 4, parentId: 1171 },
+      { id: 1175, name: "裤子", level: 4, parentId: 1171 },
+      { id: 1177, name: "连衣裙", level: 4, parentId: 1171 },
+      { id: 1178, name: "套装", level: 4, parentId: 1171 },
+      { id: 1180, name: "外套", level: 4, parentId: 1171 },
+      { id: 1182, name: "卫衣（套头）", level: 4, parentId: 1171 },
+      { id: 1183, name: "衬衫", level: 4, parentId: 1171 },
+      { id: 1152, name: "个护家清", level: 3, parentId: 1062 },
+      { id: 1154, name: "碘伏棉片", level: 4, parentId: 1152 },
+      { id: 1155, name: "防溢乳垫", level: 4, parentId: 1152 },
+      { id: 1156, name: "护理垫", level: 4, parentId: 1152 },
+      { id: 1157, name: "清洁棉", level: 4, parentId: 1152 },
+      { id: 1159, name: "压缩面巾", level: 4, parentId: 1152 },
+      { id: 1161, name: "一次性口罩", level: 4, parentId: 1152 },
+      { id: 1163, name: "一次性马桶垫", level: 4, parentId: 1152 },
+      { id: 1164, name: "一次性内裤", level: 4, parentId: 1152 },
+      { id: 1165, name: "一次性眼罩", level: 4, parentId: 1152 },
+      { id: 1166, name: "组包套装", level: 4, parentId: 1152 },
+      { id: 1168, name: "酒精棉片", level: 4, parentId: 1152 },
+      { id: 1315, name: "漱口水", level: 4, parentId: 1152 },
+      { id: 1440, name: "剃须刀", level: 4, parentId: 1152 },
+      { id: 1151, name: "床上用品", level: 3, parentId: 1062 },
+      { id: 1153, name: "抱枕", level: 4, parentId: 1151 },
+      { id: 1158, name: "被毯", level: 4, parentId: 1151 },
+      { id: 1160, name: "被套", level: 4, parentId: 1151 },
+      { id: 1162, name: "被芯", level: 4, parentId: 1151 },
+      { id: 1167, name: "差旅睡袋", level: 4, parentId: 1151 },
+      { id: 1169, name: "床单床笠", level: 4, parentId: 1151 },
+      { id: 1170, name: "床垫", level: 4, parentId: 1151 },
+      { id: 1172, name: "床品套件", level: 4, parentId: 1151 },
+      { id: 1176, name: "枕套枕巾", level: 4, parentId: 1151 },
+      { id: 1179, name: "枕头", level: 4, parentId: 1151 },
+      { id: 1181, name: "枕芯", level: 4, parentId: 1151 },
+      { id: 1145, name: "生活杂货", level: 3, parentId: 1062 },
+      { id: 1146, name: "口罩", level: 4, parentId: 1145 },
+      { id: 1147, name: "收纳", level: 4, parentId: 1145 },
+      { id: 1148, name: "玩具", level: 4, parentId: 1145 },
+      { id: 1149, name: "眼罩", level: 4, parentId: 1145 },
+      { id: 1150, name: "垫子", level: 4, parentId: 1145 },
+      { id: 1314, name: "杂品", level: 4, parentId: 1145 },
+      { id: 1384, name: "伞具", level: 4, parentId: 1145 },
+      { id: 1141, name: "身体护理", level: 3, parentId: 1062 },
+      { id: 1142, name: "防护修护霜", level: 4, parentId: 1141 },
+      { id: 1143, name: "护臀膏", level: 4, parentId: 1141 },
+      { id: 1144, name: "沐浴露", level: 4, parentId: 1141 },
+      { id: 1138, name: "美妆护肤", level: 3, parentId: 1062 },
+      { id: 1139, name: "化妆棉", level: 4, parentId: 1138 },
+      { id: 1140, name: "面膜", level: 4, parentId: 1138 },
+      { id: 1133, name: "棉柔巾", level: 3, parentId: 1062 },
+      { id: 1134, name: "基础棉柔巾", level: 4, parentId: 1133 },
+      { id: 1135, name: "洁面棉柔巾", level: 4, parentId: 1133 },
+      { id: 1136, name: "清洁棉柔巾", level: 4, parentId: 1133 },
+      { id: 1137, name: "卫生棉柔巾", level: 4, parentId: 1133 },
+      { id: 1063, name: "内衣", level: 3, parentId: 1062 },
+      { id: 1075, name: "保暖裤", level: 4, parentId: 1063 },
+      { id: 1086, name: "保暖套装", level: 4, parentId: 1063 },
+      { id: 1088, name: "打底裤", level: 4, parentId: 1063 },
+      { id: 1090, name: "打底衫", level: 4, parentId: 1063 },
+      { id: 1091, name: "打底套装", level: 4, parentId: 1063 },
+      { id: 1092, name: "内裤", level: 4, parentId: 1063 },
+      { id: 1093, name: "袜子", level: 4, parentId: 1063 },
+      { id: 1095, name: "文胸", level: 4, parentId: 1063 },
+      { id: 1097, name: "棉垫背心", level: 4, parentId: 1063 },
+      { id: 1123, name: "家居服", level: 3, parentId: 1062 },
+      { id: 1124, name: "家居裤", level: 4, parentId: 1123 },
+      { id: 1125, name: "家居裙", level: 4, parentId: 1123 },
+      { id: 1126, name: "家居上衣", level: 4, parentId: 1123 },
+      { id: 1127, name: "家居套装", level: 4, parentId: 1123 },
+      { id: 1117, name: "其他无纺品", level: 3, parentId: 1062 },
+      { id: 1118, name: "其他无纺品", level: 4, parentId: 1117 },
+      { id: 1121, name: "面部护理", level: 3, parentId: 1062 },
+      { id: 1122, name: "面霜", level: 4, parentId: 1121 },
+      { id: 1119, name: "成人配饰", level: 3, parentId: 1062 },
+      { id: 1120, name: "其他配饰", level: 4, parentId: 1119 },
+      { id: 1105, name: "婴童用品", level: 3, parentId: 1062 },
+      { id: 1106, name: "其他婴童用品", level: 4, parentId: 1105 },
+      { id: 1107, name: "婴童抱被", level: 4, parentId: 1105 },
+      { id: 1108, name: "婴童隔尿垫", level: 4, parentId: 1105 },
+      { id: 1109, name: "婴童肚围", level: 4, parentId: 1105 },
+      { id: 1110, name: "婴童隔尿裤", level: 4, parentId: 1105 },
+      { id: 1111, name: "婴童汗巾", level: 4, parentId: 1105 },
+      { id: 1112, name: "婴童口水兜", level: 4, parentId: 1105 },
+      { id: 1113, name: "婴童尿布", level: 4, parentId: 1105 },
+      { id: 1114, name: "婴童睡袋", level: 4, parentId: 1105 },
+      { id: 1115, name: "婴童玩具", level: 4, parentId: 1105 },
+      { id: 1116, name: "婴童组合包", level: 4, parentId: 1105 },
+      { id: 1307, name: "婴童洗护", level: 4, parentId: 1105 },
+      { id: 1308, name: "婴童辅食营养品", level: 4, parentId: 1105 },
+      { id: 1309, name: "婴幼儿奶粉", level: 4, parentId: 1105 },
+      { id: 1310, name: "宝宝出行工具", level: 4, parentId: 1105 },
+      { id: 1462, name: "孕产用品", level: 3, parentId: 1062 },
+      { id: 1463, name: "其他孕产用品", level: 4, parentId: 1462 },
+      { id: 1464, name: "收腹带", level: 4, parentId: 1462 },
+      { id: 1465, name: "孕妈洗护", level: 4, parentId: 1462 },
+      { id: 1466, name: "孕妈服饰", level: 4, parentId: 1462 },
+      { id: 1100, name: "组合商品", level: 3, parentId: 1062 },
+      { id: 1101, name: "组合商品", level: 4, parentId: 1100 },
+      { id: 1094, name: "婴幼童配饰", level: 3, parentId: 1062 },
+      { id: 1096, name: "婴幼童帽子", level: 4, parentId: 1094 },
+      { id: 1098, name: "婴幼童其他配饰", level: 4, parentId: 1094 },
+      { id: 1099, name: "婴幼童袜子", level: 4, parentId: 1094 },
+      { id: 1076, name: "婴幼童服装", level: 3, parentId: 1062 },
+      { id: 1077, name: "婴儿和袍", level: 4, parentId: 1076 },
+      { id: 1078, name: "婴儿连体服", level: 4, parentId: 1076 },
+      { id: 1079, name: "婴儿爬爬服", level: 4, parentId: 1076 },
+      { id: 1080, name: "婴幼童 POLO 衫", level: 4, parentId: 1076 },
+      { id: 1081, name: "婴幼童 T 恤", level: 4, parentId: 1076 },
+      { id: 1082, name: "婴幼童衬衫", level: 4, parentId: 1076 },
+      { id: 1083, name: "婴幼童裤子", level: 4, parentId: 1076 },
+      { id: 1084, name: "婴幼童连衣裙", level: 4, parentId: 1076 },
+      { id: 1085, name: "婴幼童马甲", level: 4, parentId: 1076 },
+      { id: 1087, name: "婴幼童套装", level: 4, parentId: 1076 },
+      { id: 1089, name: "婴幼童外套", level: 4, parentId: 1076 },
+      { id: 1069, name: "婴儿床品", level: 3, parentId: 1062 },
+      { id: 1070, name: "婴儿被毯", level: 4, parentId: 1069 },
+      { id: 1071, name: "婴儿床品套件", level: 4, parentId: 1069 },
+      { id: 1072, name: "婴儿床围", level: 4, parentId: 1069 },
+      { id: 1073, name: "婴儿凉席", level: 4, parentId: 1069 },
+      { id: 1074, name: "婴儿枕头", level: 4, parentId: 1069 },
+      { id: 1067, name: "棉尿裤", level: 3, parentId: 1062 },
+      { id: 1068, name: "婴儿棉尿裤", level: 4, parentId: 1067 },
+
+      { id: 1064, name: "家居护理", level: 3, parentId: 1062 },
+      { id: 1065, name: "手消液", level: 4, parentId: 1064 },
+      { id: 1066, name: "洗衣液", level: 4, parentId: 1064 },
+      { id: 1316, name: "洗衣皂", level: 4, parentId: 1064 },
+      { id: 988, name: "童装", level: 2, parentId: null },
+      { id: 989, name: "婴幼童装", level: 3, parentId: 988 },
+      { id: 999, name: "婴幼背心 / 马甲", level: 4, parentId: 989 },
+      { id: 1007, name: "婴儿袜", level: 4, parentId: 989 },
+      { id: 1006, name: "泳装", level: 4, parentId: 989 },
+      { id: 1005, name: "婴幼披风 / 斗篷", level: 4, parentId: 989 },
+      { id: 1004, name: "肚兜 / 肚围 / 护脐带", level: 4, parentId: 989 },
+      { id: 1003, name: "婴幼棉服", level: 4, parentId: 989 },
+      { id: 1002, name: "婴幼内衣内裤", level: 4, parentId: 989 },
+      { id: 1001, name: "婴幼羽绒服", level: 4, parentId: 989 },
+      { id: 1000, name: "婴幼衬衫", level: 4, parentId: 989 },
+      { id: 990, name: "婴幼裤装", level: 4, parentId: 989 },
+      { id: 998, name: "婴幼毛衣", level: 4, parentId: 989 },
+      { id: 997, name: "婴幼家居服", level: 4, parentId: 989 },
+      { id: 996, name: "婴幼运动服 / 卫衣", level: 4, parentId: 989 },
+      { id: 995, name: "婴幼外套 / 风衣", level: 4, parentId: 989 },
+      { id: 994, name: "婴幼裙装", level: 4, parentId: 989 },
+      { id: 993, name: "婴幼套装", level: 4, parentId: 989 },
+      { id: 992, name: "婴幼 T 恤", level: 4, parentId: 989 },
+      { id: 991, name: "哈衣 / 爬服", level: 4, parentId: 989 },
+      { id: 1008, name: "中大童装", level: 3, parentId: 988 },
+      { id: 1022, name: "儿童背心", level: 4, parentId: 1008 },
+      { id: 1477, name: "帽子", level: 4, parentId: 1008 },
+      { id: 1476, name: "配件", level: 4, parentId: 1008 },
+      { id: 1033, name: "儿童雨具", level: 4, parentId: 1008 },
+      { id: 1032, name: "儿童保暖内衣", level: 4, parentId: 1008 },
+      { id: 1031, name: "儿童披肩 / 斗篷", level: 4, parentId: 1008 },
+      { id: 1030, name: "儿童反穿衣", level: 4, parentId: 1008 },
+      { id: 1029, name: "儿童礼服", level: 4, parentId: 1008 },
+      { id: 1028, name: "儿童旗袍 / 汉服", level: 4, parentId: 1008 },
+      { id: 1027, name: "儿童泳装", level: 4, parentId: 1008 },
+      { id: 1026, name: "儿童文胸", level: 4, parentId: 1008 },
+      { id: 1025, name: "儿童防晒服", level: 4, parentId: 1008 },
+      { id: 1024, name: "儿童棉服", level: 4, parentId: 1008 },
+      { id: 1023, name: "儿童马甲", level: 4, parentId: 1008 },
+      { id: 1009, name: "儿童裤子", level: 4, parentId: 1008 },
+      { id: 1021, name: "儿童打底裤", level: 4, parentId: 1008 },
+      { id: 1020, name: "儿童内裤", level: 4, parentId: 1008 },
+      { id: 1019, name: "儿童衬衫", level: 4, parentId: 1008 },
+      { id: 1018, name: "儿童羽绒服", level: 4, parentId: 1008 },
+      { id: 1017, name: "儿童袜", level: 4, parentId: 1008 },
+      { id: 1016, name: "儿童睡衣", level: 4, parentId: 1008 },
+      { id: 1015, name: "儿童毛线 / 线衫", level: 4, parentId: 1008 },
+      { id: 1014, name: "儿童外套", level: 4, parentId: 1008 },
+      { id: 1013, name: "儿童卫衣", level: 4, parentId: 1008 },
+      { id: 1012, name: "儿童裙子", level: 4, parentId: 1008 },
+      { id: 1011, name: "儿童套装", level: 4, parentId: 1008 },
+      { id: 1010, name: "儿童 T 恤 / POLO 衫", level: 4, parentId: 1008 },
+      { id: 600, name: "珠宝首饰", level: 2, parentId: null },
+      { id: 601, name: "首饰", level: 3, parentId: 600 },
+      { id: 641, name: "琥珀手链 / 手镯", level: 4, parentId: 601 },
+      { id: 629, name: "琥珀吊坠 / 项链", level: 4, parentId: 601 },
+      { id: 630, name: "宝石手链", level: 4, parentId: 601 },
+      { id: 631, name: "水晶玛瑙吊坠 / 项链", level: 4, parentId: 601 },
+      { id: 632, name: "铂金吊坠 / 项链", level: 4, parentId: 601 },
+      { id: 633, name: "黄金手镯", level: 4, parentId: 601 },
+      { id: 634, name: "钻石耳饰", level: 4, parentId: 601 },
+      { id: 635, name: "手镯", level: 4, parentId: 601 },
+      { id: 636, name: "珍珠手链 / 手镯 / 脚链", level: 4, parentId: 601 },
+      { id: 637, name: "宝石戒指", level: 4, parentId: 601 },
+      { id: 638, name: "玉戒指", level: 4, parentId: 601 },
+      { id: 639, name: "宝石耳饰", level: 4, parentId: 601 },
+      { id: 640, name: "铂金耳饰", level: 4, parentId: 601 },
+      { id: 628, name: "玉耳饰", level: 4, parentId: 601 },
+      { id: 642, name: "珍珠戒指", level: 4, parentId: 601 },
+      { id: 643, name: "铂金戒指", level: 4, parentId: 601 },
+      { id: 644, name: "饰品套装", level: 4, parentId: 601 },
+      { id: 645, name: "吊坠", level: 4, parentId: 601 },
+      { id: 646, name: "脚链", level: 4, parentId: 601 },
+      { id: 647, name: "铂金手链 / 手镯", level: 4, parentId: 601 },
+      { id: 648, name: "水晶玛瑙耳饰", level: 4, parentId: 601 },
+      { id: 649, name: "琥珀耳饰", level: 4, parentId: 601 },
+      { id: 650, name: "玉石项链", level: 4, parentId: 601 },
+      { id: 651, name: "钻石手链", level: 4, parentId: 601 },
+      { id: 652, name: "毛衣链", level: 4, parentId: 601 },
+      { id: 653, name: "琥珀戒指", level: 4, parentId: 601 },
+      { id: 615, name: "水晶玛瑙手链 / 手镯", level: 4, parentId: 601 },
+      { id: 603, name: "耳环耳钉", level: 4, parentId: 601 },
+      { id: 604, name: "手链", level: 4, parentId: 601 },
+      { id: 605, name: "玉吊坠", level: 4, parentId: 601 },
+      { id: 606, name: "黄金吊坠 / 项链", level: 4, parentId: 601 },
+      { id: 607, name: "银吊坠 / 项链", level: 4, parentId: 601 },
+      { id: 608, name: "K 金吊坠 / 项链", level: 4, parentId: 601 },
+      { id: 609, name: "黄金手链 / 脚链", level: 4, parentId: 601 },
+      { id: 610, name: "银耳饰", level: 4, parentId: 601 },
+      { id: 611, name: "珍珠吊坠 / 项链", level: 4, parentId: 601 },
+      { id: 612, name: "K 金耳饰", level: 4, parentId: 601 },
+      { id: 613, name: "珍珠耳饰", level: 4, parentId: 601 },
+      { id: 614, name: "玉手镯", level: 4, parentId: 601 },
+      { id: 602, name: "项链", level: 4, parentId: 601 },
+      { id: 616, name: "戒指", level: 4, parentId: 601 },
+      { id: 617, name: "钻石吊坠 / 项链", level: 4, parentId: 601 },
+      { id: 618, name: "钻石戒指", level: 4, parentId: 601 },
+      { id: 619, name: "银手镯", level: 4, parentId: 601 },
+      { id: 620, name: "银手链 / 脚链", level: 4, parentId: 601 },
+      { id: 621, name: "K 金手链 / 脚链", level: 4, parentId: 601 },
+      { id: 622, name: "黄金耳饰", level: 4, parentId: 601 },
+      { id: 623, name: "玉手链", level: 4, parentId: 601 },
+      { id: 624, name: "K 金戒指", level: 4, parentId: 601 },
+      { id: 625, name: "银戒指", level: 4, parentId: 601 },
+      { id: 626, name: "黄金戒指", level: 4, parentId: 601 },
+      { id: 627, name: "宝石吊坠 / 项链", level: 4, parentId: 601 },
+      { id: 1458, name: "金饰", level: 3, parentId: 600 },
+      { id: 1459, name: "金条", level: 4, parentId: 1458 },
+      { id: 1460, name: "金豆", level: 4, parentId: 1458 },
+      { id: 946, name: "鞋", level: 2, parentId: null },
+      { id: 947, name: "女鞋", level: 3, parentId: 946 },
+      { id: 948, name: "女士休闲鞋", level: 4, parentId: 947 },
+      { id: 949, name: "女士单鞋", level: 4, parentId: 947 },
+      { id: 950, name: "女士拖鞋", level: 4, parentId: 947 },
+      { id: 951, name: "女士凉鞋", level: 4, parentId: 947 },
+      { id: 952, name: "女士靴子", level: 4, parentId: 947 },
+      { id: 1317, name: "马丁靴", level: 4, parentId: 947 },
+      { id: 1318, name: "高跟鞋", level: 4, parentId: 947 },
+      { id: 1319, name: "乐福鞋", level: 4, parentId: 947 },
+      { id: 1320, name: "长靴", level: 4, parentId: 947 },
+      { id: 1321, name: "雪地靴", level: 4, parentId: 947 },
+      { id: 953, name: "童鞋", level: 3, parentId: 946 },
+      { id: 954, name: "儿童运动鞋", level: 4, parentId: 953 },
+      { id: 955, name: "儿童板鞋 / 休闲鞋", level: 4, parentId: 953 },
+      { id: 956, name: "儿童帆布鞋", level: 4, parentId: 953 },
+      { id: 957, name: "儿童凉鞋", level: 4, parentId: 953 },
+      { id: 958, name: "儿童皮鞋", level: 4, parentId: 953 },
+      { id: 959, name: "学步鞋", level: 4, parentId: 953 },
+      { id: 960, name: "儿童靴", level: 4, parentId: 953 },
+      { id: 961, name: "婴幼步前鞋", level: 4, parentId: 953 },
+      { id: 962, name: "儿童棉鞋", level: 4, parentId: 953 },
+      { id: 963, name: "儿童拖鞋 / 居家鞋", level: 4, parentId: 953 },
+      { id: 964, name: "儿童雪地靴", level: 4, parentId: 953 },
+      { id: 965, name: "儿童雨鞋", level: 4, parentId: 953 },
+      { id: 966, name: "儿童鞋配件", level: 4, parentId: 953 },
+      { id: 967, name: "儿童舞蹈鞋", level: 4, parentId: 953 },
+      { id: 968, name: "男鞋", level: 3, parentId: 946 },
+      { id: 969, name: "男士休闲鞋", level: 4, parentId: 968 },
+      { id: 970, name: "男士商务鞋", level: 4, parentId: 968 },
+      { id: 971, name: "男士凉鞋", level: 4, parentId: 968 },
+      { id: 972, name: "男士靴子", level: 4, parentId: 968 },
+      { id: 973, name: "男士拖鞋", level: 4, parentId: 968 },
+      { id: 1484, name: "男士训练鞋", level: 4, parentId: 968 },
+      { id: 925, name: "箱包", level: 2, parentId: null },
+      { id: 926, name: "商务包", level: 3, parentId: 925 },
+      { id: 927, name: "商务公文包", level: 4, parentId: 926 },
+      { id: 928, name: "双肩包", level: 3, parentId: 925 },
+      { id: 929, name: "双肩包", level: 4, parentId: 928 },
+      { id: 930, name: "胸包 / 腰包", level: 3, parentId: 925 },
+      { id: 931, name: "胸包 / 腰包", level: 4, parentId: 930 },
+      { id: 932, name: "拉杆箱 / 旅行袋", level: 3, parentId: 925 },
+      { id: 933, name: "旅行包 / 旅行袋", level: 4, parentId: 932 },
+      { id: 934, name: "箱包小件", level: 3, parentId: 925 },
+      { id: 935, name: "卡包", level: 4, parentId: 934 },
+      { id: 936, name: "钥匙包", level: 4, parentId: 934 },
+      { id: 937, name: "零钱包", level: 4, parentId: 934 },
+      { id: 938, name: "钱包", level: 3, parentId: 925 },
+      { id: 939, name: "钱包", level: 4, parentId: 938 },
+      { id: 940, name: "单肩包", level: 3, parentId: 925 },
+      { id: 941, name: "单肩包", level: 4, parentId: 940 },
+      { id: 942, name: "手拿包", level: 3, parentId: 925 },
+      { id: 943, name: "手拿包", level: 4, parentId: 942 },
+      { id: 944, name: "手提包", level: 3, parentId: 925 },
+      { id: 945, name: "手提包", level: 4, parentId: 944 },
+      { id: 1462, name: "收纳包", level: 3, parentId: 925 },
+      { id: 1463, name: "收纳包", level: 4, parentId: 1462 },
+      { id: 1464, name: "化妆包", level: 4, parentId: 1462 },
+      { id: 1465, name: "电脑包", level: 4, parentId: 1462 },
+      { id: 916, name: "钟表", level: 2, parentId: null },
+      { id: 917, name: "手表", level: 3, parentId: 916 },
+      { id: 918, name: "石英表", level: 4, parentId: 917 },
+      { id: 919, name: "机械表", level: 4, parentId: 917 },
+      { id: 920, name: "情侣表", level: 4, parentId: 917 },
+      { id: 921, name: "电子表", level: 4, parentId: 917 },
+      { id: 922, name: "光动能表", level: 4, parentId: 917 },
+      { id: 923, name: "手表配件", level: 4, parentId: 917 },
+      { id: 924, name: "电子表", level: 4, parentId: 917 },
+      { id: 1487, name: "电话手表", level: 4, parentId: 917 },
+      { id: 882, name: "女装", level: 2, parentId: null },
+      { id: 883, name: "女裤装", level: 3, parentId: 882 },
+      { id: 884, name: "女士休闲裤", level: 4, parentId: 883 },
+      { id: 885, name: "女士打底裤", level: 4, parentId: 883 },
+      { id: 886, name: "女款连体裤", level: 4, parentId: 883 },
+      { id: 887, name: "女士牛仔裤", level: 4, parentId: 883 },
+      { id: 888, name: "女款皮裤", level: 4, parentId: 883 },
+      { id: 889, name: "女款西裤", level: 4, parentId: 883 },
+      { id: 890, name: "女款羽绒裤", level: 4, parentId: 883 },
+      { id: 891, name: "女上装", level: 3, parentId: 882 },
+      { id: 901, name: "女款皮衣 / 皮草", level: 4, parentId: 891 },
+      { id: 910, name: "女款 POLO 衫", level: 4, parentId: 891 },
+      { id: 909, name: "女款夹克", level: 4, parentId: 891 },
+      { id: 908, name: "女款马夹", level: 4, parentId: 891 },
+      { id: 907, name: "女款背心", level: 4, parentId: 891 },
+      { id: 906, name: "女款西服", level: 4, parentId: 891 },
+      { id: 905, name: "女款卫衣", level: 4, parentId: 891 },
+      { id: 904, name: "女款大衣", level: 4, parentId: 891 },
+      { id: 903, name: "女款打底衫", level: 4, parentId: 891 },
+      { id: 902, name: "女款风衣", level: 4, parentId: 891 },
+      { id: 892, name: "女款 T 恤", level: 4, parentId: 891 },
+      { id: 900, name: "女款针织衫", level: 4, parentId: 891 },
+      { id: 899, name: "女款外套", level: 4, parentId: 891 },
+      { id: 898, name: "女款羽绒服", level: 4, parentId: 891 },
+      { id: 897, name: "女款棉服", level: 4, parentId: 891 },
+      { id: 896, name: "女款毛衣", level: 4, parentId: 891 },
+      { id: 895, name: "女款羊毛衫", level: 4, parentId: 891 },
+      { id: 894, name: "女款羊绒衫", level: 4, parentId: 891 },
+      { id: 893, name: "女款衬衫", level: 4, parentId: 891 },
+      { id: 911, name: "女裙装 / 套装", level: 3, parentId: 882 },
+      { id: 912, name: "半身裙", level: 4, parentId: 911 },
+      { id: 913, name: "连衣裙", level: 4, parentId: 911 },
+      { id: 914, name: "女士礼服", level: 4, parentId: 911 },
+      { id: 915, name: "女士套装", level: 4, parentId: 911 },
+      { id: 1385, name: "亲子装", level: 4, parentId: 911 },
+      { id: 799, name: "美妆", level: 2, parentId: null },
+      { id: 800, name: "孕产用品", level: 3, parentId: 799 },
+      { id: 801, name: "孕妇彩妆", level: 4, parentId: 800 },
+      { id: 802, name: "孕期面部护理", level: 4, parentId: 800 },
+      { id: 803, name: "孕期护肤套装", level: 4, parentId: 800 },
+      { id: 804, name: "眼部护理", level: 3, parentId: 799 },
+      { id: 805, name: "眼部护理套装", level: 4, parentId: 804 },
+      { id: 806, name: "眼霜", level: 4, parentId: 804 },
+      { id: 807, name: "眼膜", level: 4, parentId: 804 },
+      { id: 808, name: "眼部精华", level: 4, parentId: 804 },
+      { id: 809, name: "眼部啫喱", level: 4, parentId: 804 },
+      { id: 810, name: "美容工具", level: 3, parentId: 799 },
+      { id: 811, name: "日用纯棉巾", level: 4, parentId: 810 },
+      { id: 812, name: "粉扑", level: 4, parentId: 810 },
+      { id: 813, name: "化妆刷", level: 4, parentId: 810 },
+      { id: 814, name: "化妆包", level: 4, parentId: 810 },
+      { id: 815, name: "修眉工具", level: 4, parentId: 810 },
+      { id: 816, name: "化妆棉", level: 4, parentId: 810 },
+      { id: 817, name: "洁面工具", level: 4, parentId: 810 },
+      { id: 818, name: "假睫毛工具", level: 4, parentId: 810 },
+      { id: 819, name: "化妆镜", level: 4, parentId: 810 },
+      { id: 820, name: "面膜工具", level: 4, parentId: 810 },
+      { id: 821, name: "吸油面纸", level: 4, parentId: 810 },
+      { id: 822, name: "双眼皮贴", level: 4, parentId: 810 },
+      { id: 823, name: "眼妆", level: 3, parentId: 799 },
+      { id: 824, name: "眉笔 / 粉 / 膏", level: 4, parentId: 823 },
+      { id: 825, name: "眼线", level: 4, parentId: 823 },
+      { id: 826, name: "眼影", level: 4, parentId: 823 },
+      { id: 827, name: "睫毛膏 / 睫毛滋养", level: 4, parentId: 823 },
+      { id: 828, name: "卸妆", level: 3, parentId: 799 },
+      { id: 829, name: "卸妆水", level: 4, parentId: 828 },
+      { id: 830, name: "卸妆油", level: 4, parentId: 828 },
+      { id: 831, name: "卸妆膏 / 乳", level: 4, parentId: 828 },
+      { id: 832, name: "卸妆巾", level: 4, parentId: 828 },
+      { id: 833, name: "面部护理", level: 3, parentId: 799 },
+      { id: 834, name: "护肤套装", level: 4, parentId: 833 },
+      { id: 835, name: "面膜", level: 4, parentId: 833 },
+      { id: 836, name: "面部精华", level: 4, parentId: 833 },
+      { id: 837, name: "面霜", level: 4, parentId: 833 },
+      { id: 838, name: "洗面奶", level: 4, parentId: 833 },
+      { id: 839, name: "爽肤水", level: 4, parentId: 833 },
+      { id: 840, name: "面部乳液", level: 4, parentId: 833 },
+      { id: 841, name: "鼻贴", level: 4, parentId: 833 },
+      { id: 842, name: "润唇膏", level: 4, parentId: 833 },
+      { id: 843, name: "颈膜", level: 4, parentId: 833 },
+      { id: 844, name: "颈霜", level: 4, parentId: 833 },
+      { id: 845, name: "面部啫喱", level: 4, parentId: 833 },
+      { id: 846, name: "去角质", level: 4, parentId: 833 },
+      { id: 847, name: "唇膜", level: 4, parentId: 833 },
+      { id: 848, name: "防晒", level: 4, parentId: 833 },
+      { id: 849, name: "唇妆", level: 3, parentId: 799 },
+      { id: 850, name: "口红", level: 4, parentId: 849 },
+      { id: 851, name: "唇彩 / 唇蜜 / 唇釉", level: 4, parentId: 849 },
+      { id: 1289, name: "唇线笔", level: 4, parentId: 849 },
+      { id: 852, name: "香水香氛", level: 3, parentId: 799 },
+      { id: 853, name: "香水", level: 4, parentId: 852 },
+      { id: 854, name: "香氛", level: 4, parentId: 852 },
+      { id: 855, name: "香膏", level: 4, parentId: 852 },
+      { id: 856, name: "男士护肤", level: 3, parentId: 799 },
+      { id: 857, name: "男士护理套装", level: 4, parentId: 856 },
+      { id: 858, name: "男士洁面", level: 4, parentId: 856 },
+      { id: 859, name: "男士乳液 / 面霜", level: 4, parentId: 856 },
+      { id: 860, name: "男士防晒", level: 4, parentId: 856 },
+      { id: 861, name: "男士彩妆", level: 4, parentId: 856 },
+      { id: 862, name: "男士眼部保养", level: 4, parentId: 856 },
+      { id: 863, name: "男士面膜", level: 4, parentId: 856 },
+      { id: 864, name: "男士精华", level: 4, parentId: 856 },
+      { id: 865, name: "男士润唇膏", level: 4, parentId: 856 },
+      { id: 866, name: "男士爽肤水", level: 4, parentId: 856 },
+      { id: 867, name: "男士须后水", level: 4, parentId: 856 },
+      { id: 868, name: "颊妆", level: 3, parentId: 799 },
+      { id: 869, name: "粉底", level: 4, parentId: 868 },
+      { id: 870, name: "彩妆套装", level: 4, parentId: 868 },
+      { id: 871, name: "隔离 / 妆前乳", level: 4, parentId: 868 },
+      { id: 872, name: "BB 霜 / CC 霜", level: 4, parentId: 868 },
+      { id: 873, name: "气垫", level: 4, parentId: 868 },
+      { id: 874, name: "散粉", level: 4, parentId: 868 },
+      { id: 875, name: "修容", level: 4, parentId: 868 },
+      { id: 876, name: "遮瑕", level: 4, parentId: 868 },
+      { id: 877, name: "粉饼", level: 4, parentId: 868 },
+      { id: 878, name: "腮红", level: 4, parentId: 868 },
+      { id: 879, name: "素颜霜", level: 4, parentId: 868 },
+      { id: 880, name: "定妆喷雾", level: 4, parentId: 868 },
+      { id: 881, name: "彩妆盘", level: 4, parentId: 868 },
+      { id: 1290, name: "高光", level: 4, parentId: 868 },
+      { id: 1204, name: "手足护理", level: 3, parentId: 799 },
+      { id: 1207, name: "手部护理", level: 4, parentId: 1204 },
+      { id: 1208, name: "润足霜", level: 4, parentId: 1204 },
+      { id: 1209, name: "手足膜", level: 4, parentId: 1204 },
+      { id: 1210, name: "手足磨砂", level: 4, parentId: 1204 },
+      { id: 1291, name: "指甲油", level: 4, parentId: 1204 },
+      { id: 1205, name: "身体护理", level: 3, parentId: 799 },
+      { id: 1211, name: "沐浴露", level: 4, parentId: 1205 },
+      { id: 1212, name: "沐浴套餐", level: 4, parentId: 1205 },
+      { id: 1213, name: "身体乳 / 润体膏", level: 4, parentId: 1205 },
+      { id: 1214, name: "磨砂膏", level: 4, parentId: 1205 },
+      { id: 1206, name: "头发护理", level: 3, parentId: 799 },
+      { id: 1215, name: "洗发水", level: 4, parentId: 1206 },
+      { id: 1216, name: "洗护套餐", level: 4, parentId: 1206 },
+      { id: 1217, name: "护发精油", level: 4, parentId: 1206 },
+      { id: 1218, name: "旅行装", level: 4, parentId: 1206 },
+      { id: 1219, name: "染发剂", level: 4, parentId: 1206 },
+      { id: 753, name: "运动户外", level: 2, parentId: null },
+      { id: 754, name: "运动服", level: 3, parentId: 753 },
+      { id: 767, name: "软壳裤", level: 4, parentId: 754 },
+      { id: 1485, name: "高尔夫休闲裤", level: 4, parentId: 754 },
+      { id: 1387, name: "运动短裤", level: 4, parentId: 754 },
+      { id: 1386, name: "运动紧身裤", level: 4, parentId: 754 },
+      { id: 775, name: "冲锋裤", level: 4, parentId: 754 },
+      { id: 774, name: "运动球服", level: 4, parentId: 754 },
+      { id: 773, name: "瑜伽套装", level: 4, parentId: 754 },
+      { id: 772, name: "运动裙", level: 4, parentId: 754 },
+      { id: 771, name: "瑜伽 T 恤", level: 4, parentId: 754 },
+      { id: 770, name: "运动羽绒服", level: 4, parentId: 754 },
+      { id: 769, name: "运动休闲裤", level: 4, parentId: 754 },
+      { id: 768, name: "软壳衣", level: 4, parentId: 754 },
+      { id: 755, name: "运动裤", level: 4, parentId: 754 },
+      { id: 766, name: "瑜伽裤", level: 4, parentId: 754 },
+      { id: 765, name: "运动马夹", level: 4, parentId: 754 },
+      { id: 764, name: "运动薄背心", level: 4, parentId: 754 },
+      { id: 763, name: "抓绒衣", level: 4, parentId: 754 },
+      { id: 762, name: "运动内衣", level: 4, parentId: 754 },
+      { id: 761, name: "运动卫衣", level: 4, parentId: 754 },
+      { id: 760, name: "冲锋衣", level: 4, parentId: 754 },
+      { id: 759, name: "户外风衣", level: 4, parentId: 754 },
+      { id: 758, name: "运动套装", level: 4, parentId: 754 },
+      { id: 757, name: "运动外套", level: 4, parentId: 754 },
+      { id: 756, name: "运动 T 恤", level: 4, parentId: 754 },
+      { id: 776, name: "运动鞋", level: 3, parentId: 753 },
+      { id: 777, name: "运动休闲鞋", level: 4, parentId: 776 },
+      { id: 778, name: "户外运动鞋", level: 4, parentId: 776 },
+      { id: 779, name: "篮球鞋", level: 4, parentId: 776 },
+      { id: 780, name: "跑步鞋", level: 4, parentId: 776 },
+      { id: 781, name: "帆布鞋 / 硫化鞋", level: 4, parentId: 776 },
+      { id: 782, name: "溯溪鞋", level: 4, parentId: 776 },
+      { id: 783, name: "户外靴子", level: 4, parentId: 776 },
+      { id: 784, name: "健步鞋", level: 4, parentId: 776 },
+      { id: 785, name: "运动凉鞋", level: 4, parentId: 776 },
+      { id: 786, name: "专项球鞋", level: 4, parentId: 776 },
+      { id: 787, name: "综旬鞋", level: 4, parentId: 776 },
+      { id: 788, name: "足球鞋", level: 4, parentId: 776 },
+      { id: 789, name: "舞蹈鞋", level: 4, parentId: 776 },
+      { id: 790, name: "运动拖鞋", level: 4, parentId: 776 },
+      { id: 1486, name: "训练鞋", level: 4, parentId: 776 },
+      { id: 791, name: "运动包 / 配件", level: 3, parentId: 753 },
+      { id: 792, name: "运动背包", level: 4, parentId: 791 },
+      { id: 793, name: "运动单肩包", level: 4, parentId: 791 },
+      { id: 794, name: "运动腰包", level: 4, parentId: 791 },
+      { id: 795, name: "运动手提包", level: 4, parentId: 791 },
+      { id: 796, name: "运动护具", level: 4, parentId: 791 },
+      { id: 797, name: "户外野餐包", level: 4, parentId: 791 },
+      { id: 798, name: "运动功能袜", level: 4, parentId: 791 },
+      { id: 1220, name: "篮球", level: 4, parentId: 791 },
+      { id: 1466, name: "运动挎包", level: 4, parentId: 791 },
+      { id: 1467, name: "运动臂包", level: 4, parentId: 791 },
+      { id: 1271, name: "户外 / 露营 / 登山装备", level: 3, parentId: 753 },
+      { id: 1273, name: "野餐垫", level: 4, parentId: 1271 },
+      { id: 1274, name: "户外锅具", level: 4, parentId: 1271 },
+      { id: 1275, name: "户外家具", level: 4, parentId: 1271 },
+      { id: 1276, name: "户外照明", level: 4, parentId: 1271 },
+      { id: 1277, name: "充气垫", level: 4, parentId: 1271 },
+      { id: 1278, name: "防晒用品", level: 4, parentId: 1271 },
+      { id: 1430, name: "凳子", level: 4, parentId: 1271 },
+      { id: 1431, name: "户外拉车", level: 4, parentId: 1271 },
+      { id: 1432, name: "桌子", level: 4, parentId: 1271 },
+      { id: 1433, name: "天幕", level: 4, parentId: 1271 },
+      { id: 1434, name: "户外帐篷", level: 4, parentId: 1271 },
+      { id: 1442, name: "游泳", level: 3, parentId: 753 },
+      { id: 1443, name: "泳衣", level: 4, parentId: 1442 },
+      { id: 1444, name: "泳裤", level: 4, parentId: 1442 },
+      { id: 1445, name: "泳帽", level: 4, parentId: 1442 },
+      { id: 1446, name: "泳镜", level: 4, parentId: 1442 },
+      { id: 1447, name: "耳塞", level: 4, parentId: 1442 },
+      { id: 710, name: "内衣", level: 2, parentId: null },
+      { id: 711, name: "睡衣 / 家居服", level: 3, parentId: 710 },
+      { id: 712, name: "女士睡衣 / 家居服", level: 4, parentId: 711 },
+      { id: 713, name: "男士睡衣 / 家居服", level: 4, parentId: 711 },
+      { id: 714, name: "女士睡裙", level: 4, parentId: 711 },
+      { id: 715, name: "女士睡袍 / 浴袍", level: 4, parentId: 711 },
+      { id: 716, name: "男士睡裤 / 家居裤", level: 4, parentId: 711 },
+      { id: 717, name: "女士睡裤 / 家居裤", level: 4, parentId: 711 },
+      { id: 718, name: "男士睡袍 / 浴袍", level: 4, parentId: 711 },
+      { id: 1346, name: "儿童睡衣 / 家居服", level: 4, parentId: 711 },
+      { id: 719, name: "袜子", level: 3, parentId: 710 },
+      { id: 720, name: "袜裤", level: 4, parentId: 719 },
+      { id: 721, name: "女袜", level: 4, parentId: 719 },
+      { id: 722, name: "男袜", level: 4, parentId: 719 },
+      { id: 723, name: "裤袜", level: 4, parentId: 719 },
+      { id: 724, name: "丝袜", level: 4, parentId: 719 },
+      { id: 725, name: "基础打底", level: 3, parentId: 710 },
+      { id: 726, name: "男士打底背心", level: 4, parentId: 725 },
+      { id: 727, name: "男士打底 T 恤", level: 4, parentId: 725 },
+      { id: 728, name: "女士吊带 / 背心", level: 4, parentId: 725 },
+      { id: 729, name: "女士打底 T 恤", level: 4, parentId: 725 },
+      { id: 730, name: "抹胸", level: 4, parentId: 725 },
+      { id: 731, name: "内裤", level: 3, parentId: 710 },
+      { id: 732, name: "女士内裤", level: 4, parentId: 731 },
+      { id: 733, name: "女士安全裤 / 打底裤", level: 4, parentId: 731 },
+      { id: 734, name: "男士内裤", level: 4, parentId: 731 },
+      { id: 735, name: "文胸 / 套餐", level: 3, parentId: 710 },
+      { id: 736, name: "文胸", level: 4, parentId: 735 },
+      { id: 737, name: "硅胶隐形文胸", level: 4, parentId: 735 },
+      { id: 738, name: "文胸套餐", level: 4, parentId: 735 },
+      { id: 739, name: "文胸配件", level: 4, parentId: 735 },
+      { id: 740, name: "保暖内衣", level: 3, parentId: 710 },
+      { id: 741, name: "女士保暖套装", level: 4, parentId: 740 },
+      { id: 742, name: "男士保暖套装", level: 4, parentId: 740 },
+      { id: 743, name: "女士保暖上衣", level: 4, parentId: 740 },
+      { id: 744, name: "男士保暖上衣", level: 4, parentId: 740 },
+      { id: 745, name: "女士保暖裤", level: 4, parentId: 740 },
+      { id: 746, name: "男士保暖裤", level: 4, parentId: 740 },
+      { id: 747, name: "塑身内衣", level: 3, parentId: 710 },
+      { id: 748, name: "塑身上衣", level: 4, parentId: 747 },
+      { id: 749, name: "塑身裤", level: 4, parentId: 747 },
+      { id: 750, name: "塑身连体衣", level: 4, parentId: 747 },
+      { id: 751, name: "塑身腰封", level: 4, parentId: 747 },
+      { id: 752, name: "塑身分体套装", level: 4, parentId: 747 },
+
+      { id: 683, name: "配饰", level: 2, parentId: null },
+      { id: 684, name: "饰品", level: 3, parentId: 683 },
+      { id: 685, name: "假发", level: 4, parentId: 684 },
+      { id: 686, name: "胸针", level: 4, parentId: 684 },
+      { id: 687, name: "手链配件", level: 4, parentId: 684 },
+      { id: 688, name: "挂件", level: 4, parentId: 684 },
+      { id: 689, name: "隐形眼镜", level: 3, parentId: 683 },
+      { id: 690, name: "彩色隐形眼镜", level: 4, parentId: 689 },
+      { id: 691, name: "透明隐形眼镜", level: 4, parentId: 689 },
+      { id: 692, name: "发饰", level: 3, parentId: 683 },
+      { id: 693, name: "发夹", level: 4, parentId: 692 },
+      { id: 694, name: "发圈", level: 4, parentId: 692 },
+      { id: 695, name: "发箍", level: 4, parentId: 692 },
+      { id: 696, name: "发簪", level: 4, parentId: 692 },
+      { id: 697, name: "发帖", level: 4, parentId: 692 },
+      { id: 698, name: "珍珠发饰", level: 4, parentId: 692 },
+      { id: 1388, name: "发带", level: 4, parentId: 692 },
+      { id: 699, name: "服饰配件", level: 3, parentId: 683 },
+      { id: 700, name: "皮带 / 腰带", level: 4, parentId: 699 },
+      { id: 701, name: "帽子", level: 4, parentId: 699 },
+      { id: 702, name: "围巾 / 披肩", level: 4, parentId: 699 },
+      { id: 703, name: "丝巾", level: 4, parentId: 699 },
+      { id: 704, name: "手套", level: 4, parentId: 699 },
+      { id: 705, name: "领带", level: 4, parentId: 699 },
+      { id: 1279, name: "男士皮带", level: 4, parentId: 699 },
+      { id: 1280, name: "女士皮带", level: 4, parentId: 699 },
+      { id: 1281, name: "摆件", level: 4, parentId: 699 },
+      { id: 706, name: "眼镜", level: 3, parentId: 683 },
+      { id: 707, name: "太阳镜", level: 4, parentId: 706 },
+      { id: 708, name: "光学镜架 / 片", level: 4, parentId: 706 },
+      { id: 709, name: "老花镜", level: 4, parentId: 706 },
+      { id: 1268, name: "烟具", level: 3, parentId: 683 },
+      { id: 1269, name: "打火机", level: 4, parentId: 1268 },
+      { id: 1270, name: "烟具 / 配件", level: 4, parentId: 1268 },
+      { id: 1347, name: "帽子", level: 3, parentId: 683 },
+      { id: 1348, name: "棒球帽", level: 4, parentId: 1347 },
+      { id: 1349, name: "渔夫帽", level: 4, parentId: 1347 },
+      { id: 1350, name: "毛线帽", level: 4, parentId: 1347 },
+      { id: 1351, name: "贝雷帽", level: 4, parentId: 1347 },
+      { id: 1352, name: "遮阳帽", level: 4, parentId: 1347 },
+      { id: 654, name: "男装", level: 2, parentId: null },
+      { id: 655, name: "男下装", level: 3, parentId: 654 },
+      { id: 656, name: "男士牛仔裤", level: 4, parentId: 655 },
+      { id: 657, name: "男士西裤", level: 4, parentId: 655 },
+      { id: 658, name: "男士运动裤", level: 4, parentId: 655 },
+      { id: 659, name: "男羽绒裤", level: 4, parentId: 655 },
+      { id: 660, name: "男士连体裤", level: 4, parentId: 655 },
+      { id: 661, name: "男士休闲裤", level: 4, parentId: 655 },
+      { id: 662, name: "男士套装", level: 3, parentId: 654 },
+      { id: 663, name: "男士套装", level: 4, parentId: 662 },
+      { id: 664, name: "男上装", level: 3, parentId: 654 },
+      { id: 674, name: "男士皮衣 / 皮草", level: 4, parentId: 664 },
+      { id: 682, name: "男士毛衣", level: 4, parentId: 664 },
+      { id: 681, name: "男士羽绒服", level: 4, parentId: 664 },
+      { id: 680, name: "男士棉衣", level: 4, parentId: 664 },
+      { id: 679, name: "男士 T 恤", level: 4, parentId: 664 },
+      { id: 678, name: "男士棒球服", level: 4, parentId: 664 },
+      { id: 677, name: "男士衬衫", level: 4, parentId: 664 },
+      { id: 676, name: "男士 POLO 衫", level: 4, parentId: 664 },
+      { id: 675, name: "男士外套", level: 4, parentId: 664 },
+      { id: 665, name: "男士针织衫", level: 4, parentId: 664 },
+      { id: 673, name: "男士羊毛衫", level: 4, parentId: 664 },
+      { id: 672, name: "男士大衣", level: 4, parentId: 664 },
+      { id: 671, name: "男士夹克", level: 4, parentId: 664 },
+      { id: 670, name: "男士卫衣", level: 4, parentId: 664 },
+      { id: 669, name: "男士羊绒衫", level: 4, parentId: 664 },
+      { id: 668, name: "男士风衣", level: 4, parentId: 664 },
+      { id: 667, name: "男士马甲 / 背心", level: 4, parentId: 664 },
+      { id: 666, name: "男士西服", level: 4, parentId: 664 }
+    ];
+    // ==========================================================
+    
+    // 全局状态
+    let selectedCategory = null;
+    let searchState = { keyword: '', matches: [], isSearching: false };
+    
+    // 页面加载
+    document.addEventListener('DOMContentLoaded', function() {
+      initializeCategoryTree();
+      initializeEventListeners();
+      
+      // 默认选中第一个顶级分类
+      const firstCategory = categoryData.find(cat => cat.level === 2);
+      if (firstCategory) {
+        setTimeout(() => selectCategoryById(firstCategory.id), 100);
+      }
+    });
+    
+    // ==================== 核心功能函数 ====================
+    
+    function initializeCategoryTree() {
+      const treeContainer = document.getElementById('category-tree');
+      treeContainer.innerHTML = '';
+      
+      const topLevelCategories = categoryData.filter(cat => cat.level === 2);
+      topLevelCategories.forEach(category => {
+        const categoryNode = createCategoryNode(category);
+        treeContainer.appendChild(categoryNode);
+      });
+      
+      console.log(`已加载 ${topLevelCategories.length} 个顶级分类`);
+    }
+    
+    function initializeEventListeners() {
+      const searchInput = document.getElementById('search-input');
+      const searchButton = document.getElementById('search-button');
+      
+      // 搜索按钮点击
+      searchButton.addEventListener('click', () => performSearch());
+      
+      // 搜索框回车
+      searchInput.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') performSearch();
+      });
+      
+      // 实时搜索（防抖）
+      let searchTimeout;
+      searchInput.addEventListener('input', (e) => {
+        clearTimeout(searchTimeout);
+        searchTimeout = setTimeout(() => {
+          const keyword = e.target.value.trim();
+          if (keyword.length === 0 || keyword.length >= 2) {
+            performSearch();
+          }
+        }, 300);
+      });
+      
+      // 控制按钮
+      document.getElementById('expand-all').addEventListener('click', expandAllCategories);
+      document.getElementById('collapse-all').addEventListener('click', collapseAllCategories);
+      document.getElementById('clear-search').addEventListener('click', clearSearch);
+    }
+    
+    // 搜索主函数
+    function performSearch() {
+      const keyword = document.getElementById('search-input').value.trim();
+      
+      if (searchState.keyword === keyword && searchState.isSearching) return;
+      searchState.keyword = keyword;
+      searchState.isSearching = true;
+      
+      try {
+        if (!keyword) {
+          clearSearchResults();
+          return;
+        }
+        
+        console.log(`开始搜索: "${keyword}"`);
+        
+        // 1. 清理高亮
+        clearAllHighlights();
+        
+        // 2. 查找匹配
+        const matches = findMatchingCategories(keyword);
+        console.log(`找到 ${matches.length} 个匹配项`);
+        
+        if (matches.length === 0) {
+          showNoResultsMessage(keyword);
+          return;
+        }
+        
+        // 3. 计算需要显示的节点（祖先+匹配+后代）
+        const categoriesToShow = calculateCategoriesToShow(matches);
+        
+        // 4. 隐藏所有节点，然后显示需要的节点
+        hideAllCategoryNodes();
+        showSpecificCategories(categoriesToShow);
+        
+        // 5. 展开匹配节点的父节点
+        expandParentCategoriesForMatches(matches);
+        
+        // 6. 高亮匹配文本
+        highlightSearchMatches(matches, keyword);
+        
+        // 7. 滚动到第一个匹配项
+        scrollToFirstMatch(matches);
+        
+        searchState.matches = matches;
+      } catch (error) {
+        console.error('搜索错误:', error);
+      } finally {
+        searchState.isSearching = false;
+      }
+    }
+    
+    // 查找匹配分类
+    function findMatchingCategories(keyword) {
+      const lowerKeyword = keyword.toLowerCase();
+      return categoryData.filter(cat => {
+        const nameMatch = cat.name.toLowerCase().includes(lowerKeyword);
+        const idMatch = cat.id.toString() === keyword;
+        return nameMatch || idMatch;
+      });
+    }
+    
+    // 计算需要显示的节点
+    function calculateCategoriesToShow(matches) {
+      const categoriesToShow = new Set();
+      
+      matches.forEach(match => {
+        // 添加匹配节点
+        categoriesToShow.add(match.id);
+        
+        // 添加祖先节点
+        let parentId = match.parentId;
+        while (parentId !== null) {
+          categoriesToShow.add(parentId);
+          const parent = categoryData.find(cat => cat.id === parentId);
+          parentId = parent ? parent.parentId : null;
+        }
+        
+        // 添加后代节点
+        const descendants = getAllDescendants(match.id);
+        descendants.forEach(desc => categoriesToShow.add(desc.id));
+      });
+      
+      return categoriesToShow;
+    }
+    
+    // 获取所有后代
+    function getAllDescendants(categoryId) {
+      const descendants = [];
+      const children = categoryData.filter(cat => cat.parentId === categoryId);
+      
+      children.forEach(child => {
+        descendants.push(child);
+        descendants.push(...getAllDescendants(child.id));
+      });
+      
+      return descendants;
+    }
+    
+    // ==================== DOM 操作 ====================
+    
+    function createCategoryNode(category) {
+      const nodeContainer = document.createElement('div');
+      nodeContainer.className = `category-node category-level-${category.level}`;
+      nodeContainer.dataset.id = category.id;
+      nodeContainer.dataset.level = category.level;
+      nodeContainer.dataset.parentId = category.parentId || '';
+      
+      const nodeContent = document.createElement('div');
+      nodeContent.className = 'category-item flex items-center justify-between cursor-pointer';
+      
+      // 左侧内容
+      const leftContent = document.createElement('div');
+      leftContent.className = 'flex items-center';
+      
+      const toggleIcon = document.createElement('i');
+      toggleIcon.className = 'fa fa-angle-right category-toggle mr-2 text-gray-500';
+      
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'category-name';
+      nameSpan.innerHTML = `${category.name} <span class="text-xs text-gray-400 ml-1">(${category.id})</span>`;
+      
+      leftContent.appendChild(toggleIcon);
+      leftContent.appendChild(nameSpan);
+      
+      // 右侧内容
+      const rightContent = document.createElement('div');
+      const childrenCount = getChildrenCount(category.id);
+      if (childrenCount > 0) {
+        const countSpan = document.createElement('span');
+        countSpan.className = 'category-count';
+        countSpan.textContent = childrenCount;
+        rightContent.appendChild(countSpan);
+      }
+      
+      nodeContent.appendChild(leftContent);
+      nodeContent.appendChild(rightContent);
+      nodeContainer.appendChild(nodeContent);
+      
+      // 子分类容器
+      if (childrenCount > 0) {
+        const childrenContainer = document.createElement('div');
+        childrenContainer.className = 'category-children hidden';
+        nodeContainer.appendChild(childrenContainer);
+      } else {
+        toggleIcon.style.visibility = 'hidden';
+      }
+      
+      // 事件绑定
+      toggleIcon.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleCategory(nodeContainer);
+      });
+      
+      // 修改这里：点击文字区域也触发展开/折叠
+      nodeContent.addEventListener('click', () => {
+        selectCategory(nodeContainer);
+        const cat = categoryData.find(c => c.id === category.id);
+        if (cat) updateCategoryPath(cat);
+        toggleCategory(nodeContainer); // 新增这一行
+      });
+      
+      return nodeContainer;
+    }
+    
+    function toggleCategory(nodeContainer) {
+      const toggleIcon = nodeContainer.querySelector('.category-toggle');
+      const childrenContainer = nodeContainer.querySelector('.category-children');
+      
+      if (!toggleIcon || !childrenContainer) return;
+      
+      toggleIcon.classList.toggle('open');
+      childrenContainer.classList.toggle('hidden');
+      
+      // 首次展开加载子节点
+      if (toggleIcon.classList.contains('open') && childrenContainer.children.length === 0) {
+        const categoryId = parseInt(nodeContainer.dataset.id);
+        const children = categoryData.filter(cat => cat.parentId === categoryId);
+        
+        children.forEach(child => {
+          const childNode = createCategoryNode(child);
+          childrenContainer.appendChild(childNode);
+        });
+      }
+    }
+    
+    function selectCategory(nodeContainer) {
+      document.querySelectorAll('.category-item.active').forEach(item => {
+        item.classList.remove('active');
+      });
+      
+      const categoryItem = nodeContainer.querySelector('.category-item');
+      categoryItem && categoryItem.classList.add('active');
+      
+      selectedCategory = categoryData.find(cat => cat.id === parseInt(nodeContainer.dataset.id));
+    }
+    
+    function selectCategoryById(categoryId) {
+      const node = document.querySelector(`.category-node[data-id="${categoryId}"]`);
+      const category = categoryData.find(cat => cat.id === categoryId);
+      
+      if (node && category) {
+        selectCategory(node);
+        updateCategoryPath(category);
+        expandParentCategories(category);
+        node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+    
+    function expandParentCategories(category) {
+      const path = getCategoryPath(category);
+      
+      path.forEach(cat => {
+        const node = document.querySelector(`.category-node[data-id="${cat.id}"]`);
+        if (node && cat.id !== category.id) {
+          const toggleIcon = node.querySelector('.category-toggle');
+          const childrenContainer = node.querySelector('.category-children');
+          
+          if (toggleIcon && childrenContainer) {
+            toggleIcon.classList.add('open');
+            childrenContainer.classList.remove('hidden');
+            
+            // 按需加载子节点
+            if (childrenContainer.children.length === 0) {
+              const children = categoryData.filter(child => child.parentId === cat.id);
+              children.forEach(child => {
+                const childNode = createCategoryNode(child);
+                childrenContainer.appendChild(childNode);
+              });
+            }
+          }
+        }
+      });
+    }
+    
+    function expandParentCategoriesForMatches(matches) {
+      const parentIds = new Set();
+      
+      matches.forEach(match => {
+        let parentId = match.parentId;
+        while (parentId) {
+          parentIds.add(parentId);
+          const parent = categoryData.find(cat => cat.id === parentId);
+          parentId = parent ? parent.parentId : null;
+        }
+      });
+      
+      // 按层级排序展开
+      const sortedParents = categoryData
+        .filter(cat => parentIds.has(cat.id))
+        .sort((a, b) => a.level - b.level);
+      
+      sortedParents.forEach(parent => {
+        const node = document.querySelector(`.category-node[data-id="${parent.id}"]`);
+        if (node) {
+          const toggleIcon = node.querySelector('.category-toggle');
+          const childrenContainer = node.querySelector('.category-children');
+          
+          if (toggleIcon && childrenContainer) {
+            toggleIcon.classList.add('open');
+            childrenContainer.classList.remove('hidden');
+            
+            // 加载子节点
+            if (childrenContainer.children.length === 0) {
+              const children = categoryData.filter(cat => cat.parentId === parent.id);
+              children.forEach(child => {
+                const childNode = createCategoryNode(child);
+                childrenContainer.appendChild(childNode);
+              });
+            }
+          }
+        }
+      });
+    }
+    
+    function expandAllCategories() {
+      const nodes = document.querySelectorAll('.category-node');
+      const sortedNodes = Array.from(nodes).sort((a, b) => {
+        const levelA = parseInt(a.dataset.level);
+        const levelB = parseInt(b.dataset.level);
+        return levelA - levelB;
+      });
+      
+      sortedNodes.forEach(node => {
+        const toggleIcon = node.querySelector('.category-toggle');
+        const childrenContainer = node.querySelector('.category-children');
+        
+        if (toggleIcon && childrenContainer) {
+          toggleIcon.classList.add('open');
+          childrenContainer.classList.remove('hidden');
+          
+          if (childrenContainer.children.length === 0) {
+            const categoryId = parseInt(node.dataset.id);
+            const children = categoryData.filter(cat => cat.parentId === categoryId);
+            children.forEach(child => {
+              const childNode = createCategoryNode(child);
+              childrenContainer.appendChild(childNode);
+            });
+          }
+        }
+      });
+    }
+    
+    function collapseAllCategories() {
+      const nodes = document.querySelectorAll('.category-node');
+      const sortedNodes = Array.from(nodes).sort((a, b) => {
+        const levelB = parseInt(b.dataset.level);
+        const levelA = parseInt(a.dataset.level);
+        return levelB - levelA;
+      });
+      
+      sortedNodes.forEach(node => {
+        const toggleIcon = node.querySelector('.category-toggle');
+        const childrenContainer = node.querySelector('.category-children');
+        
+        if (toggleIcon && childrenContainer) {
+          toggleIcon.classList.remove('open');
+          childrenContainer.classList.add('hidden');
+        }
+      });
+    }
+    
+    // ==================== 搜索结果显示/隐藏 ====================
+    
+    function hideAllCategoryNodes() {
+      document.querySelectorAll('.category-node').forEach(node => {
+        node.style.display = 'none';
+      });
+    }
+    
+    function showSpecificCategories(categoryIds) {
+      categoryIds.forEach(id => {
+        const node = document.querySelector(`.category-node[data-id="${id}"]`);
+        if (node) {
+          node.style.display = '';
+        }
+      });
+    }
+    
+    function showAllCategories() {
+      document.querySelectorAll('.category-node').forEach(node => {
+        node.style.display = '';
+      });
+      document.querySelectorAll('.category-children').forEach(container => {
+        container.classList.add('hidden');
+      });
+      document.querySelectorAll('.category-toggle').forEach(icon => {
+        icon.classList.remove('open');
+      });
+    }
+    
+    function clearSearch() {
+      document.getElementById('search-input').value = '';
+      clearSearchResults();
+    }
+    
+    function clearSearchResults() {
+      searchState.keyword = '';
+      searchState.matches = [];
+      
+      clearAllHighlights();
+      showAllCategories();
+      collapseAllCategories();
+      
+      const firstCategory = categoryData.find(cat => cat.level === 2);
+      if (firstCategory) {
+        setTimeout(() => selectCategoryById(firstCategory.id), 100);
+      }
+      
+      hideNoResultsMessage();
+    }
+    
+    function showNoResultsMessage(keyword) {
+      hideNoResultsMessage();
+      
+      const treeContainer = document.getElementById('category-tree');
+      const noResultsDiv = document.createElement('div');
+      noResultsDiv.id = 'no-results-message';
+      noResultsDiv.className = 'flex flex-col items-center justify-center h-48 text-gray-500';
+      noResultsDiv.innerHTML = `
+        <i class="fa fa-search-minus text-4xl mb-4 text-gray-300"></i>
+        <p class="text-lg font-medium">未找到匹配的分类</p>
+        <p class="text-sm text-gray-400 mt-2">关键词: "${keyword}"</p>
+        <button onclick="clearSearch()" class="mt-4 px-4 py-2 bg-primary text-white rounded hover:bg-indigo-700 transition-colors">
+          <i class="fa fa-times mr-1"></i>清空搜索
+        </button>
+      `;
+      
+      treeContainer.appendChild(noResultsDiv);
+    }
+    
+    function hideNoResultsMessage() {
+      const message = document.getElementById('no-results-message');
+      if (message) {
+        message.remove();
+      }
+    }
+    
+    // ==================== 高亮功能 ====================
+    
+    function highlightSearchMatches(matches, keyword) {
+      matches.forEach(match => {
+        const node = document.querySelector(`.category-node[data-id="${match.id}"]`);
+        if (!node) return;
+        
+        const nameSpan = node.querySelector('.category-name');
+        if (!nameSpan) return;
+        
+        const originalHtml = nameSpan.innerHTML;
+        const nameMatch = originalHtml.match(/^(.*?)\s*<span class="text-xs text-gray-400 ml-1">\((\d+)\)<\/span>$/);
+        
+        if (nameMatch) {
+          const name = nameMatch[1];
+          const id = nameMatch[2];
+          
+          // 高亮名称
+          let highlightedName = name;
+          if (match.name.toLowerCase().includes(keyword.toLowerCase())) {
+            const regex = new RegExp(`(${escapeRegExp(keyword)})`, 'gi');
+            highlightedName = name.replace(regex, '<span class="search-highlight">$1</span>');
+          }
+          
+          // 高亮ID
+          let highlightedId = id;
+          if (id === keyword) {
+            highlightedId = `<span class="search-highlight">${id}</span>`;
+          }
+          
+          nameSpan.innerHTML = `${highlightedName} <span class="text-xs text-gray-400 ml-1">(${highlightedId})</span>`;
+        }
+      });
+    }
+    
+    function clearAllHighlights() {
+      document.querySelectorAll('.category-name').forEach(nameSpan => {
+        const originalHtml = nameSpan.innerHTML;
+        const nameMatch = originalHtml.match(/^(.*?)\s*<span class="text-xs text-gray-400 ml-1">\((\d+)\)<\/span>$/);
+        
+        if (nameMatch) {
+          const name = nameMatch[1].replace(/<span class="search-highlight">([^<]+)<\/span>/g, '$1');
+          const id = nameMatch[2].replace(/<span class="search-highlight">([^<]+)<\/span>/g, '$1');
+          nameSpan.innerHTML = `${name} <span class="text-xs text-gray-400 ml-1">(${id})</span>`;
+        }
+      });
+    }
+    
+    function escapeRegExp(string) {
+      return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+    
+    // ==================== 滚动和导航 ====================
+    
+    function scrollToFirstMatch(matches) {
+      if (matches.length === 0) return;
+      
+      setTimeout(() => {
+        const firstMatch = matches[0];
+        const node = document.querySelector(`.category-node[data-id="${firstMatch.id}"]`);
+        
+        if (node) {
+          node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          
+          const item = node.querySelector('.category-item');
+          if (item) {
+            item.style.animation = 'pulse 0.5s ease-in-out 3';
+            setTimeout(() => {
+              item.style.animation = '';
+            }, 1500);
+          }
+        }
+      }, 300);
+    }
+    
+    // ==================== 辅助函数 ====================
+    
+    function getChildrenCount(categoryId) {
+      return categoryData.filter(cat => cat.parentId === categoryId).length;
+    }
+    
+    function getCategoryPath(category) {
+      const path = [category];
+      
+      function getParent(cat) {
+        if (cat.parentId) {
+          const parent = categoryData.find(p => p.id === cat.parentId);
+          if (parent) {
+            path.unshift(parent);
+            getParent(parent);
+          }
+        }
+      }
+      
+      getParent(category);
+      return path;
+    }
+    
+    function updateCategoryPath(category) {
+      const pathContainer = document.getElementById('category-path');
+      const path = getCategoryPath(category);
+      
+      if (path.length > 0) {
+        pathContainer.innerHTML = '';
+        
+        path.forEach((cat, index) => {
+          const pathItem = document.createElement('span');
+          pathItem.className = 'category-path-item';
+          pathItem.textContent = cat.name;
+          
+          if (index < path.length - 1) {
+            pathItem.classList.add('cursor-pointer', 'hover:text-primary');
+            pathItem.addEventListener('click', () => navigateToCategory(cat));
+          }
+          
+          pathContainer.appendChild(pathItem);
+          
+          if (index < path.length - 1) {
+            const separator = document.createElement('i');
+            separator.className = 'fa fa-angle-right mx-1 text-gray-400';
+            pathContainer.appendChild(separator);
+          }
+        });
+        
+        pathContainer.classList.remove('hidden');
+      } else {
+        pathContainer.classList.add('hidden');
+      }
+    }
+    
+    function navigateToCategory(category) {
+      selectCategoryById(category.id);
+    }
+  </script>
+</body>
+</html>
